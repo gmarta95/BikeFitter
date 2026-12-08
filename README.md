@@ -1,0 +1,38 @@
+# Bike Fit – Phase 0 (feasibility test)
+
+## Task 0.1 – read a video and get 33 body points per frame ✅
+
+### Setup (once)
+```bash
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+# download the pose model (~9 MB) into models/
+mkdir -p models
+curl -L -o models/pose_landmarker_full.task \
+  https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task
+```
+Linux only: if you get `libEGL.so.1: cannot open shared object file`, run `sudo apt-get install libegl1 libgles2`.
+
+### Run
+```bash
+python src/extract_landmarks.py my_ride.mp4 --annotate my_ride_annotated.mp4
+```
+- Prints the 33 points of the first frame (use `--print 5` for more).
+- Writes `my_ride_landmarks.csv`: one row per frame per point
+  (`frame, time_ms, landmark_id, landmark_name, x, y, z, visibility, presence, wx, wy, wz`).
+- `--annotate` saves a copy of the video with the skeleton drawn, so you can see where tracking fails.
+
+Points that matter for bike fit: shoulders 11/12, elbows 13/14, wrists 15/16, hips 23/24,
+knees 25/26, ankles 27/28, heels 29/30, toes 31/32. Even numbers = right side.
+
+### Notes
+- `visibility` below ~0.5 means the model is guessing (e.g. the leg hidden behind the bike).
+- A log line like `Failed to register engine: ALREADY_EXISTS` is harmless.
+- Test clip: `samples/test_clip.mp4` (made from a still photo), so the pipeline is proven, but
+  it is **not** a cycling video. Next: task 0.2 – film yourself on the trainer.
+
+## Next: task 0.2 – recording guide
+- Side view, phone on a tripod at hip height, level, 2–3 m away, perpendicular to the bike.
+- 60 fps if your phone allows; good light; fitted, light-coloured clothes help.
+- 30–60 s of steady pedalling at your normal cadence.

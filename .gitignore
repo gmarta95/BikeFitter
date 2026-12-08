@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+# model is downloaded by the README setup step
+models/*.task
+# generated outputs
+*_landmarks.csv
+*_annotated.mp4
+.DS_Store
