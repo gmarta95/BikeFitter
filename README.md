@@ -36,3 +36,11 @@ knees 25/26, ankles 27/28, heels 29/30, toes 31/32. Even numbers = right side.
 - Side view, phone on a tripod at hip height, level, 2–3 m away, perpendicular to the bike.
 - 60 fps if your phone allows; good light; fitted, light-coloured clothes help.
 - 30–60 s of steady pedalling at your normal cadence.
+
+## Task 0.3 – angles per frame + video quality check
+```bash
+python src/check_video.py my_ride_landmarks.csv --aspect <width/height> --plot knee.png
+```
+Reports which side faces the camera, model confidence per point, cadence, pedal strokes found,
+per-stroke knee angle at bottom/top (mean and spread), hip, torso and elbow angles, and a knee-angle chart.
+Personal videos go in `data/` (ignored by git).

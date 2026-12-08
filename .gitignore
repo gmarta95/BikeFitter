@@ -7,3 +7,6 @@ models/*.task
 *_landmarks.csv
 *_annotated.mp4
 .DS_Store
+
+# personal ride videos and their outputs stay local
+data/
