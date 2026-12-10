@@ -51,3 +51,11 @@ python src/stroke_profile.py my_ride_landmarks.csv --aspect <width/height> --plo
 ```
 Resamples every stroke to 0–100% (0 = bottom) and averages them. Foot points are noisy frame by frame
 (about 5–7° spread per stroke vs about 2° for the knee), so ankle and foot values are only used as averages over many strokes.
+
+## Saddle test: compare clips
+```bash
+python src/extract_landmarks.py data/clip1.mov --out data/clip1.csv   # repeat for each clip
+python src/compare_saddle.py --aspect <w/h> data/clip1.csv:0 data/clip2.csv:10 data/clip3.csv:0
+```
+Shows knee/ankle/foot at the bottom of the stroke per clip, repeatability between the two clips at the same
+height, measured vs predicted knee change, and how much of the saddle change the ankle absorbed.
