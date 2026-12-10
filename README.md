@@ -44,3 +44,10 @@ python src/check_video.py my_ride_landmarks.csv --aspect <width/height> --plot k
 Reports which side faces the camera, model confidence per point, cadence, pedal strokes found,
 per-stroke knee angle at bottom/top (mean and spread), hip, torso and elbow angles, and a knee-angle chart.
 Personal videos go in `data/` (ignored by git).
+
+## Average pedal stroke (knee, ankle, foot)
+```bash
+python src/stroke_profile.py my_ride_landmarks.csv --aspect <width/height> --plot stroke.png
+```
+Resamples every stroke to 0–100% (0 = bottom) and averages them. Foot points are noisy frame by frame
+(about 5–7° spread per stroke vs about 2° for the knee), so ankle and foot values are only used as averages over many strokes.
