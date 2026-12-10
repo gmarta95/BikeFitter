@@ -91,6 +91,7 @@ def main():
     hip = np.array([angle(P(f, "shoulder"), P(f, "hip"), P(f, "knee"), A) for f in frames])
     torso = np.array([to_horizontal(P(f, "hip"), P(f, "shoulder"), A) for f in frames])
     elbow = np.array([angle(P(f, "shoulder"), P(f, "elbow"), P(f, "wrist"), A) for f in frames])
+    shoulder = np.array([angle(P(f, "elbow"), P(f, "shoulder"), P(f, "hip"), A) for f in frames])
 
     ks = smooth(knee, 3)
     # cadence guess: stroke period from autocorrelation
@@ -118,9 +119,11 @@ def main():
     summary("Knee angle at bottom (max ext.)", ext_vals, "140-150")
     summary("Knee angle at top (max flex.)", flex_vals, "~65-75")
     summary("Hip angle, most closed / stroke", np.array([hip[max(0, i - 1):i + 2].min() for i in flex]), "personal")
+    summary("Hip angle, most open / stroke", np.array([hip[max(0, i - 1):i + 2].max() for i in ext]), "personal")
     print("\nWhole-video averages (degrees):")
     print(f"  Torso angle to horizontal  {torso.mean():6.1f}  sd {torso.std():.1f}   (endurance ~40-50, race ~30-40)")
     print(f"  Elbow angle                {elbow.mean():6.1f}  sd {elbow.std():.1f}   (~150-160, slight bend)")
+    print(f"  Shoulder angle (elbow-shoulder-hip) {shoulder.mean():6.1f}  sd {shoulder.std():.1f}   (~80-90)")
 
     jitter = np.abs(np.diff(knee) - np.diff(ks)).mean()
     print(f"\nFrame-to-frame knee-angle noise: {jitter:.2f} deg")
