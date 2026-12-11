@@ -25,6 +25,7 @@ const icon = {
   bang: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 7v6"/><path d="M12 17h.01"/></svg>',
   q: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14"/><path d="M12 18h.01"/></svg>',
   rec: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>',
+  gallery: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>',
   shield: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#34D399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>',
 };
 const chip = (st, text) => `<div class="chip" style="color:${C[st]};background:${C[st]}1F">${st === 'in' ? icon.check : st === 'eval' ? icon.q : icon.bang}${text}</div>`;
@@ -207,34 +208,52 @@ function viewNew() {
         <label><input type="radio" name="type" value="setback"><span>Recuo do selim</span></label>
       </div>
     </fieldset>
-    <div class="field" id="mmField" hidden><label for="mm" id="mmLabel">Milímetros</label><input id="mm" type="number" inputmode="decimal" step="1" value="10"><div class="hint" id="mmHint"></div></div>
+    <div class="field" id="mmField" hidden><label for="mm" id="mmLabel">Milímetros</label><input id="mm" type="number" inputmode="decimal" step="1" value="0"><div class="hint" id="mmHint"></div></div>
     <div class="field"><label for="cmp">Comparar com</label><select id="cmp"><option value="">Nenhuma</option>${sessions.slice().reverse().map((x) => `<option value="${x.id}" ${last && x.id === last.id ? 'selected' : ''}>${esc(x.label)} · ${fmtDate(x.date)}</option>`).join('')}</select></div>
     <div class="field"><label for="crank">Comprimento do pedaleiro (mm)</label><input id="crank" type="number" inputmode="decimal" step="0.5" value="${s.crank}"><div class="hint">Está gravado no braço do pedaleiro. Serve de escala para converter graus em milímetros.</div></div>
-    <div class="stack"><label class="btn primary file-btn">${icon.rec}Gravar ou escolher vídeo<input id="file" type="file" accept="video/*"></label></div>
-    <p class="note">No iPhone podes gravar com a câmara ou escolher da galeria. Grava a 60 fps.</p>
+    <p class="hint warn" id="err" role="alert" style="margin:12px 20px 0" hidden></p>
+    <div class="stack">
+      <label class="btn primary file-btn">${icon.rec}Gravar vídeo<input id="fileRec" type="file" accept="video/*" capture="environment"></label>
+      <label class="btn ghost file-btn">${icon.gallery}Escolher da galeria<input id="fileLib" type="file" accept="video/*"></label>
+    </div>
+    <p class="note">Grava a 60 fps: no iPhone, Definições › Câmara › Gravar vídeo › 1080p a 60 fps.</p>
   </form>`;
   const mmField = document.getElementById('mmField');
+  const mmInput = document.getElementById('mm');
+  const err = document.getElementById('err');
   const update = () => {
     const t = document.querySelector('input[name=type]:checked').value;
     mmField.hidden = t === 'none';
+    if (t === 'none') mmInput.value = '0';
+    err.hidden = true;
     document.getElementById('mmLabel').textContent = t === 'height' ? 'Quanto mudaste a altura (mm)' : 'Quanto moveste o selim (mm)';
     document.getElementById('mmHint').textContent = t === 'height' ? 'Positivo = subiste o selim. Negativo = baixaste.' : 'Positivo = para a frente. Negativo = para trás.';
   };
   document.querySelectorAll('input[name=type]').forEach((r) => r.addEventListener('change', update));
-  document.getElementById('file').addEventListener('change', (e) => {
+  const onFile = (e) => {
     const file = e.target.files[0];
+    e.target.value = '';
     if (!file) return;
     const type = document.querySelector('input[name=type]:checked').value;
+    const mm = type === 'none' ? 0 : parseFloat(mmInput.value) || 0;
+    if (type !== 'none' && mm === 0) {
+      err.textContent = 'Indica quantos milímetros mudaste o selim (ou escolhe “Nada”).';
+      err.hidden = false;
+      mmInput.focus();
+      return;
+    }
     const crank = parseFloat(document.getElementById('crank').value) || 172.5;
     saveSettings({ ...settings(), crank });
     pending = {
       file, crank,
       label: document.getElementById('label').value.trim() || `Sessão ${sessions.length + 1}`,
-      change: { type, mm: type === 'none' ? 0 : parseFloat(document.getElementById('mm').value) || 0 },
+      change: { type, mm },
       compareTo: document.getElementById('cmp').value || null,
     };
     go('#proc');
-  });
+  };
+  document.getElementById('fileRec').addEventListener('change', onFile);
+  document.getElementById('fileLib').addEventListener('change', onFile);
 }
 
 let pending = null;
