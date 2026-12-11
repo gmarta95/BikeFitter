@@ -66,3 +66,11 @@ python src/simulate_setback.py data/clip.csv --width 1080 --height 1920 --delta 
 ```
 Replays every frame of a recorded ride with the hip moved horizontally (torso moves with it, hands and feet stay put)
 and reports the predicted change in knee, hip, elbow and shoulder angles and in knee position over the foot.
+
+## Phone app (web app, runs entirely on the phone)
+`docs/` is a web app served by GitHub Pages: https://gmarta95.github.io/BikeFitter/
+- Record or pick a video → MediaPipe runs in the browser (bundled in `docs/vendor`, model in `docs/models`) →
+  results, saved sessions and comparisons. No video leaves the phone.
+- `docs/analysis.js` is the JavaScript port of the Python analysis. Check it against Python with
+  `node tests/analysis.test.mjs data/clip.csv <width> <height>`.
+- On iPhone: open the link in Safari → Share → Add to Home Screen.
