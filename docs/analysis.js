@@ -50,7 +50,7 @@ export function peaks(x, minGap, findMax = true) {
 // Resample to a uniform time grid so dropped frames don't distort the analysis.
 export function resample(frames, W, H) {
   const f = frames.filter((fr) => fr.lm).sort((a, b) => a.t - b.t);
-  if (f.length < 30) throw new Error('Poucas imagens com o ciclista detetado.');
+  if (f.length < 30) throw new Error('The rider was detected in too few frames.');
   const dts = [];
   for (let i = 1; i < f.length; i++) if (f[i].t - f[i - 1].t > 1e-4) dts.push(f[i].t - f[i - 1].t);
   const dt = Math.max(median(dts), 1 / 120);
@@ -138,7 +138,7 @@ export function analyze(frames, W, H, crankMm = 172.5) {
   const period = best;
   const gap = Math.floor(period * 0.6);
   const bots = peaks(ks, gap, true), tops = peaks(ks, gap, false);
-  if (bots.length < 5) throw new Error('Não foram encontradas pedaladas suficientes. Grava pelo menos 20 segundos.');
+  if (bots.length < 5) throw new Error('Not enough pedal strokes found. Record at least 20 seconds.');
   const w = Math.max(1, Math.round(fps / 30));
   const win = (v, i, fn) => fn(v.slice(Math.max(0, i - w), i + w + 1));
   const max = (a) => Math.max(...a), min = (a) => Math.min(...a);
@@ -208,7 +208,130 @@ export function analyze(frames, W, H, crankMm = 172.5) {
     kneeBottom: s5.kneeBottom - s0.kneeBottom, hipClosed: s5.hipClosed - s0.hipClosed,
     elbow: s5.elbow - s0.elbow, shoulder: s5.shoulder - s0.shoulder, kneeForwardMm: (s5.kneeX - s0.kneeX) * mmPerPx,
   };
+
+  // x,y paths in mm; origin = pedal centre (crank axle), x = forward, y = up
+  const toMm = (p) => [fwd * (p[0] - circ.cx) * mmPerPx, -(p[1] - circ.cy) * mmPerPx];
+  res.trajectories = strokePaths(bots, (i, n) => toMm(P(i, n)), ['knee', 'ankle', 'toe', 'heel']);
+  res.trajUnit = 'mm';
+  res.plane = 'side';
   return res;
+}
+
+// Average path per point over all strokes (G samples, 0 = bottom of stroke), plus a few raw strokes.
+function strokePaths(bots, get, names, G = 60, maxRaw = 8, rawG = 30) {
+  const avg = {}, raw = {};
+  for (const n of names) {
+    const acc = Array.from({ length: G }, () => [0, 0]);
+    let c = 0;
+    raw[n] = [];
+    for (let s = 0; s + 1 < bots.length; s++) {
+      const a = bots[s], b = bots[s + 1], L = b - a;
+      const at = (g, GG) => {
+        const x = (g / GG) * L, i0 = Math.floor(x), fr = x - i0;
+        const p0 = get(a + i0, n), p1 = get(Math.min(a + i0 + 1, b), n);
+        return [p0[0] + (p1[0] - p0[0]) * fr, p0[1] + (p1[1] - p0[1]) * fr];
+      };
+      for (let g = 0; g < G; g++) { const p = at(g, G); acc[g][0] += p[0]; acc[g][1] += p[1]; }
+      if (raw[n].length < maxRaw) raw[n].push(Array.from({ length: rawG + 1 }, (_, g) => at(g % rawG, rawG)).map((p) => p.map((v) => +v.toFixed(1))));
+      c++;
+    }
+    avg[n] = acc.map(([x, y]) => [+(x / c).toFixed(1), +(y / c).toFixed(1)]);
+    avg[n].push(avg[n][0]);
+  }
+  return { avg, raw };
+}
+
+// ---------- plane detection ----------
+// Side view: the two hips overlap. Front/back view: hips are well apart compared with torso height.
+export function detectPlane(frames, W, H) {
+  const f = frames.filter((x) => x.lm);
+  if (!f.length) return { plane: 'unknown', side: null };
+  const ratios = f.map(({ lm }) => {
+    const hx = Math.abs(lm[23][0] - lm[24][0]) * W;
+    const mh = [(lm[23][0] + lm[24][0]) / 2 * W, (lm[23][1] + lm[24][1]) / 2 * H];
+    const ms = [(lm[11][0] + lm[12][0]) / 2 * W, (lm[11][1] + lm[12][1]) / 2 * H];
+    return hx / (Math.hypot(ms[0] - mh[0], ms[1] - mh[1]) + 1e-6);
+  });
+  const ratio = median(ratios);
+  if (ratio > 0.3) return { plane: 'front', side: null, ratio };
+  const v = (ids) => mean(f.map(({ lm }) => ids.reduce((s, i) => s + lm[i][2], 0)));
+  return { plane: 'side', side: v([23, 25, 27]) >= v([24, 26, 28]) ? 'left' : 'right', ratio };
+}
+
+// ---------- front (or rear) view ----------
+// shankMm (optional, from a side video of the same session) gives a mm scale; otherwise values are in % of hip width.
+export function analyzeFront(frames, W, H, shankMm = null) {
+  const { pts, fps, coverage } = resample(frames, W, H);
+  const N = pts.length, idx = [...Array(N).keys()];
+  const L = SIDES.left, R = SIDES.right;
+  const hipW = median(idx.map((i) => norm(sub(pts[i][L.hip], pts[i][R.hip]))));
+  const midX = idx.map((i) => (pts[i][L.hip][0] + pts[i][R.hip][0]) / 2);
+  // cycle from the left ankle's vertical movement (image y grows downwards: bottom of stroke = max y)
+  const ay = smooth(idx.map((i) => pts[i][L.ankle][1]), Math.max(3, Math.round(fps / 24) | 1));
+  const m = mean(ay), a0 = ay.map((v) => v - m);
+  const lo = Math.floor((fps * 60) / 140), hi = Math.floor((fps * 60) / 40);
+  let period = lo, bestV = -Infinity;
+  for (let lag = lo; lag < Math.min(hi, N - 1); lag++) {
+    let s = 0;
+    for (let i = 0; i + lag < N; i++) s += a0[i] * a0[i + lag];
+    if (s > bestV) { bestV = s; period = lag; }
+  }
+  const bots = peaks(ay, Math.floor(period * 0.6), true);
+  if (bots.length < 5) throw new Error('Not enough pedal strokes found. Record at least 20 seconds.');
+
+  // scale
+  const shankPx = (S) => idx.map((i) => norm(sub(pts[i][S.knee], pts[i][S.ankle])));
+  const allShank = [...shankPx(L), ...shankPx(R)].sort((a, b) => a - b);
+  const p95 = allShank[Math.floor(allShank.length * 0.95)];
+  const unit = shankMm ? 'mm' : '% hip width';
+  const k = shankMm ? shankMm / p95 : 100 / hipW;
+
+  const legs = {};
+  for (const [name, S] of [['left', L], ['right', R]]) {
+    const inSign = (i) => Math.sign(midX[i] - pts[i][S.hip][0]) || 1; // + = towards the body's midline
+    const offset = idx.map((i) => {
+      const h = pts[i][S.hip], kn = pts[i][S.knee], a = pts[i][S.ankle];
+      const t = (kn[1] - h[1]) / ((a[1] - h[1]) || 1e-6);
+      const lineX = h[0] + (a[0] - h[0]) * t;
+      return (kn[0] - lineX) * inSign(i) * k; // knee inside (+) / outside (-) the hip-ankle line
+    });
+    const kneeVsAnkle = idx.map((i) => (pts[i][S.knee][0] - pts[i][S.ankle][0]) * inSign(i) * k);
+    const dev = idx.map((i) => {
+      const a = angle(pts[i][S.hip], pts[i][S.knee], pts[i][S.ankle]);
+      return (180 - a) * Math.sign(offset[i] || 1); // frontal-plane knee angle deviation, + = inward
+    });
+    const kneeX = idx.map((i) => pts[i][S.knee][0] * k);
+    const per = (v, fn) => {
+      const out = [];
+      for (let s = 0; s + 1 < bots.length; s++) out.push(fn(v.slice(bots[s], bots[s + 1])));
+      return out;
+    };
+    legs[name] = {
+      kneeTravel: stat(per(kneeX, (a) => Math.max(...a) - Math.min(...a))),
+      kneeInwardMax: stat(per(offset, (a) => Math.max(...a))),
+      kneeOffsetMean: stat(per(offset, mean)),
+      kneeVsAnkle: stat(per(kneeVsAnkle, mean)),
+      fppaMax: stat(per(dev, (a) => Math.max(...a))),
+    };
+  }
+  const tilt = idx.map((i) => deg(Math.atan2(pts[i][R.hip][1] - pts[i][L.hip][1], Math.abs(pts[i][R.hip][0] - pts[i][L.hip][0]))));
+  const shoulderTilt = idx.map((i) => deg(Math.atan2(pts[i][R.shoulder][1] - pts[i][L.shoulder][1], Math.abs(pts[i][R.shoulder][0] - pts[i][L.shoulder][0]))));
+  const perStroke = (v, fn) => { const o = []; for (let s = 0; s + 1 < bots.length; s++) o.push(fn(v.slice(bots[s], bots[s + 1]))); return o; };
+
+  const oy = mean(bots.map((i) => (pts[i][L.ankle][1] + pts[i][R.ankle][1]) / 2));
+  const mx = mean(midX);
+  const toU = (p) => [+((p[0] - mx) * k).toFixed(2), +(-(p[1] - oy) * k).toFixed(2)];
+  const ids = { kneeL: L.knee, kneeR: R.knee, ankleL: L.ankle, ankleR: R.ankle, toeL: L.toe, toeR: R.toe };
+  const trajectories = strokePaths(bots, (i, n) => toU(pts[i][ids[n]]), Object.keys(ids));
+  const mid = bots[Math.floor(bots.length / 2)];
+  const pose = Object.fromEntries(Object.entries({ ...Object.fromEntries(Object.entries(L).map(([n, id]) => [`${n}L`, id])), ...Object.fromEntries(Object.entries(R).map(([n, id]) => [`${n}R`, id])), nose: 0 }).map(([n, id]) => [n, toU(pts[mid][id])]));
+  return {
+    plane: 'front', fps, coverage, frames: N, seconds: N / fps, strokes: bots.length, rpm: (60 * fps) / period,
+    unit, scaled: !!shankMm, legs,
+    pelvisRock: stat(perStroke(tilt, (a) => Math.max(...a) - Math.min(...a))),
+    pelvisTilt: stat(tilt), shoulderTilt: stat(shoulderTilt),
+    trajectories, trajUnit: unit, pose,
+  };
 }
 
 export function mmPerDegree(thigh, shank, kneeDeg) {

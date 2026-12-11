@@ -74,3 +74,10 @@ and reports the predicted change in knee, hip, elbow and shoulder angles and in 
 - `docs/analysis.js` is the JavaScript port of the Python analysis. Check it against Python with
   `node tests/analysis.test.mjs data/clip.csv <width> <height>`.
 - On iPhone: open the link in Safari → Share → Add to Home Screen.
+- One session can hold up to three videos: left side, right side and front. One video is enough; the view is
+  detected automatically (or chosen by hand). Two sides give a left-vs-right table; a front video gives knee
+  tracking, pelvis rocking and shoulder tilt (in mm when the session also has a side video, otherwise in % of hip width).
+- Each view has an (x, y) plot of the knee, ankle, toe (and heel) paths, averaged over all strokes.
+- Results are saved on the phone (localStorage) and can be exported as CSV: metrics per session, all sessions,
+  and the averaged paths.
+- Front-view analysis has not yet been checked on a real front video.

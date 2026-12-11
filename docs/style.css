@@ -79,3 +79,10 @@ table.cmp th, table.cmp td { padding: 8px 4px; border-bottom: 1px solid var(--li
 table.cmp th:first-child, table.cmp td:first-child { text-align: left; }
 table.cmp th { font-size: 12px; color: var(--muted); font-weight: 600; }
 .warn { color: var(--edge); }
+.tabs { display: flex; gap: 6px; padding: 16px 16px 0; overflow-x: auto; }
+.tabs button { flex: 0 0 auto; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid #323B4A; background: transparent; color: var(--muted); font: 600 14px Inter, sans-serif; }
+.tabs button[aria-selected="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.checks { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--soft); }
+.checks label { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.checks input { width: 18px; height: 18px; accent-color: #E8ECF2; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
