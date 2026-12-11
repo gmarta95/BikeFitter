@@ -59,3 +59,10 @@ python src/compare_saddle.py --aspect <w/h> data/clip1.csv:0 data/clip2.csv:10 d
 ```
 Shows knee/ankle/foot at the bottom of the stroke per clip, repeatability between the two clips at the same
 height, measured vs predicted knee change, and how much of the saddle change the ankle absorbed.
+
+## Simulate a saddle move forward/back (setback)
+```bash
+python src/simulate_setback.py data/clip.csv --width 1080 --height 1920 --delta 5   # + = forward, mm
+```
+Replays every frame of a recorded ride with the hip moved horizontally (torso moves with it, hands and feet stay put)
+and reports the predicted change in knee, hip, elbow and shoulder angles and in knee position over the foot.
