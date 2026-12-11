@@ -80,4 +80,9 @@ and reports the predicted change in knee, hip, elbow and shoulder angles and in 
 - Each view has an (x, y) plot of the knee, ankle, toe (and heel) paths, averaged over all strokes.
 - Results are saved on the phone (localStorage) and can be exported as CSV: metrics per session, all sessions,
   and the averaged paths.
+- Quality check on every video: legs swapped by MediaPipe are put back, frames with bad tracking and
+  unreliable pedal strokes are left out, and each recording is graded good / usable / unreliable.
+  Unreliable recordings get no advice, only filming tips.
+- Simulation (side views): your average pedal stroke animated as a stick figure, with sliders for saddle
+  height (along a 73° seat tube) and fore-aft, showing the new angles and warning if the leg or arms can't reach.
 - Front-view analysis has not yet been checked on a real front video.

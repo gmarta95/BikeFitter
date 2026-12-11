@@ -1,4 +1,4 @@
-import { analyze, analyzeFront, detectPlane, predictedKneeChange, RANGES, status } from './analysis.js';
+import { analyze, analyzeFront, detectPlane, predictedKneeChange, simulatePose, RANGES, status } from './analysis.js';
 
 const $app = document.getElementById('app');
 const C = { in: '#34D399', edge: '#FBBF24', out: '#F87171', eval: '#93C5FD' };
@@ -51,6 +51,17 @@ const changeText = (c) => {
   if (c.type === 'height') return `saddle height ${sgn(c.mm, 0)} mm`;
   return `saddle ${Math.abs(c.mm)} mm ${c.mm >= 0 ? 'forward' : 'back'}`;
 };
+const isPoor = (r) => r?.quality?.grade === 'poor';
+const FILM_TIPS = 'Film again: phone on a tripod (not handheld), level and square to the bike, 2–3 m away, the whole rider and both pedals in frame, light on the legs, 60 fps, 30 seconds.';
+const QG = { good: ['in', 'Good recording'], fair: ['edge', 'Usable, with caveats'], poor: ['out', 'Unreliable'] };
+function qualityCard(r) {
+  if (!r.quality) return '<p class="hint" style="margin:12px 20px 0">Analysed with an older version of the app, without the quality check. Analyse the video again to check it.</p>';
+  const q = r.quality, [st, label] = QG[q.grade];
+  return `<div class="card" style="margin-top:12px"><div class="todo-top"><div class="todo-title">Recording quality</div>${pill(st, label)}</div>
+    <p class="hint" style="margin-top:6px">${q.strokesKept} of ${q.strokesTotal} pedal strokes used · ${Math.round(q.validFrac * 100)}% of frames tracked cleanly</p>
+    ${q.issues.length ? `<ul class="issues">${q.issues.map((i) => `<li class="${i.level}">${esc(i.text)}</li>`).join('')}</ul>` : ''}
+    ${q.grade === 'poor' ? `<p class="hint warn" style="margin-top:8px">Don't change your bike based on this recording. ${FILM_TIPS}</p>` : ''}</div>`;
+}
 const viewsOf = (s) => ['left', 'right', 'front'].filter((v) => s.videos[v]);
 const sideViews = (s) => ['left', 'right'].filter((v) => s.videos[v]);
 
@@ -138,9 +149,11 @@ async function extractFrames(file, video, canvas, onProgress, setStatus, isCance
 // ---------- drawings ----------
 function skeletonSVG(pose, pedal, arcs, size = [326, 300]) {
   const names = ['shoulder', 'elbow', 'wrist', 'hip', 'knee', 'ankle', 'heel', 'toe', 'ear'];
-  const pts = names.map((n) => pose[n]).concat([[pedal.cx - pedal.r, pedal.cy - pedal.r], [pedal.cx + pedal.r, pedal.cy + pedal.r]]);
+  // frame the body only, so a badly measured pedal circle can't push the rider off-centre
+  const pts = names.map((n) => pose[n]);
   const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-  const lo = [Math.min(...xs) - 60, Math.min(...ys) - 56], hi = [Math.max(...xs) + 60, Math.max(...ys) + 24];
+  const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  const lo = [Math.min(...xs) - span * 0.12, Math.min(...ys) - span * 0.1], hi = [Math.max(...xs) + span * 0.12, Math.max(...ys) + span * 0.06];
   const [VW, VH] = size;
   const sc = Math.min(VW / (hi[0] - lo[0]), VH / (hi[1] - lo[1]));
   const off = [(VW - (hi[0] - lo[0]) * sc) / 2, (VH - (hi[1] - lo[1]) * sc) / 2];
@@ -149,7 +162,7 @@ function skeletonSVG(pose, pedal, arcs, size = [326, 300]) {
   const Cc = T([pedal.cx, pedal.cy]);
   const fwd = Math.sign(q.shoulder[0] - q.hip[0]) || -1;
   const f = (v) => v.toFixed(1);
-  const o = [`<svg viewBox="0 0 ${VW} ${VH}" width="100%" style="max-width:${VW}px;display:block;margin:0 auto" role="img" aria-label="Rider skeleton with the measured angles">`];
+  const o = [`<svg viewBox="0 0 ${VW} ${VH}" width="100%" style="max-width:${VW}px;display:block;margin:0 auto;overflow:hidden" role="img" aria-label="Rider skeleton with the measured angles">`];
   o.push(`<circle cx="${f(Cc[0])}" cy="${f(Cc[1])}" r="${f(pedal.r * sc)}" fill="none" stroke="#323B4A" stroke-width="2" stroke-dasharray="4 6"/><circle cx="${f(Cc[0])}" cy="${f(Cc[1])}" r="4" fill="#323B4A"/>`);
   o.push(`<line x1="${f(q.hip[0])}" y1="${f(q.hip[1])}" x2="${f(q.hip[0] + fwd * 95)}" y2="${f(q.hip[1])}" stroke="#4A5568" stroke-width="1.5" stroke-dasharray="3 4"/>`);
   const labels = [];
@@ -245,6 +258,7 @@ function metricsCSV(sessions) {
   for (const s of sessions) for (const v of viewsOf(s)) {
     const r = s.videos[v];
     const push = (metric, st, unit) => rows.push([s.label, s.date, changeText(s.change), VIEW_NAME[v], metric, st.mean.toFixed(2), st.sd.toFixed(2), st.ci.toFixed(2), unit]);
+    if (r.quality) rows.push([s.label, s.date, changeText(s.change), VIEW_NAME[v], 'quality', r.quality.grade, '', '', `${r.quality.strokesKept}/${r.quality.strokesTotal} strokes`]);
     if (r.plane === 'side') {
       for (const k of ['kneeBottom', 'kneeTop', 'hipClosed', 'hipOpen', 'torso', 'elbow', 'shoulder', 'ankleBottom', 'footBottom']) push(k, r[k], 'deg');
       rows.push([s.label, s.date, changeText(s.change), VIEW_NAME[v], 'cadence', r.rpm.toFixed(1), '', '', 'rpm']);
@@ -290,8 +304,9 @@ function viewHome() {
     ${sessions.length ? sessions.map((s) => {
       const sv = sideViews(s);
       const kb = sv.length ? s.videos[sv[0]].kneeBottom.mean : null;
+      const poor = viewsOf(s).some((v) => isPoor(s.videos[v]));
       return `<a class="session" href="#s/${s.id}"><div><div style="font-weight:600">${esc(s.label)}</div><div class="s-sub">${fmtDate(s.date)} · ${viewsOf(s).map((v) => VIEW_NAME[v]).join(' + ')} · ${changeText(s.change)}</div></div>
-        ${kb !== null ? `<div style="text-align:right"><div class="num" style="font-size:20px;font-weight:700">${n1(kb)}°</div>${pill(status('kneeBottom', kb), 'knee')}</div>` : ''}</a>`;
+        ${kb !== null ? `<div style="text-align:right"><div class="num" style="font-size:20px;font-weight:700">${n1(kb)}°</div>${poor ? pill('out', 'unreliable') : pill(status('kneeBottom', kb), 'knee')}</div>` : poor ? pill('out', 'unreliable') : ''}</a>`;
     }).join('') : '<p class="meta" style="margin:0 4px">No sessions yet.</p>'}
   </div>
   ${sessions.length ? `<div class="stack"><button class="btn ghost" id="exportAll">${icon.down}Export all results (CSV)</button></div>` : ''}
@@ -491,6 +506,7 @@ function viewSession(id) {
   document.getElementById('expM')?.addEventListener('click', () => download(`bikefitter_${fileSafe(s.label)}_results.csv`, metricsCSV([s])));
   document.getElementById('expP')?.addEventListener('click', () => download(`bikefitter_${fileSafe(s.label)}_paths.csv`, pathsCSV(s)));
   drawPlot(s);
+  if (tab === 'left' || tab === 'right') setupSim(s.videos[tab], s.crank);
 }
 
 function drawPlot(s) {
@@ -538,7 +554,7 @@ function measuredSensitivity() {
     const b = all.find((x) => x.id === s.compareTo);
     if (!b) continue;
     for (const v of sideViews(s)) {
-      if (!b.videos[v]) continue;
+      if (!b.videos[v] || isPoor(b.videos[v]) || isPoor(s.videos[v])) continue;
       const dk = s.videos[v].kneeBottom.mean - b.videos[v].kneeBottom.mean;
       if (Math.abs(dk) > 1) return Math.abs(s.change.mm / dk);
     }
@@ -576,10 +592,13 @@ function frontAdvice(f) {
 }
 
 function summaryHTML(s, base) {
-  const sv = sideViews(s), f = s.videos.front;
+  const allSide = sideViews(s), sv = allSide.filter((v) => !isPoor(s.videos[v])), f = s.videos.front;
   const counts = { in: 0, edge: 0, out: 0, eval: 0 };
   for (const v of sv) for (const [k] of ANGLE_ROWS) counts[status(k, s.videos[v][k].mean)]++;
   const cards = [];
+  for (const v of viewsOf(s).filter((x) => isPoor(s.videos[x]))) {
+    cards.push(todo(`Film again · ${VIEW_NAME[v].toLowerCase()}`, ['out', 'Unreliable', `This recording didn't track well enough to give advice: ${s.videos[v].quality.issues.filter((i) => i.level !== 'info').map((i) => i.text.replace(/\.$/, '').toLowerCase()).join('; ')}. ${FILM_TIPS}`]));
+  }
   for (const v of sv) {
     const a = sideAdvice(s.videos[v]);
     cards.push(todo(`Saddle height · ${VIEW_NAME[v].toLowerCase()}`, a.saddle));
@@ -597,7 +616,7 @@ function summaryHTML(s, base) {
       ${keys.map(([k, n]) => `<tr><td>${n}</td><td>${n1(l[k].mean)}°</td><td>${n1(r[k].mean)}°</td><td>${sgn(l[k].mean - r[k].mean)}°</td></tr>`).join('')}</tbody></table>
       <p class="hint">Measured from two separate videos, filmed one after the other.</p></div>`;
   }
-  if (f) { const a = frontAdvice(f); cards.push(todo('Knee tracking (front)', a.knees)); cards.push(todo('Hips (front)', a.hips)); }
+  if (f && !isPoor(f)) { const a = frontAdvice(f); cards.push(todo('Knee tracking (front)', a.knees)); cards.push(todo('Hips (front)', a.hips)); }
   if (sv.length) cards.push(todo('Flexibility', ['eval', 'To do', `The hip closes to ${n1(s.videos[sv[0]].hipClosed.mean)}° at the top of the stroke. Flexibility tests (coming soon) will show whether that suits your body.`]));
   const missing = ['left', 'right', 'front'].filter((v) => !s.videos[v]);
   return `
@@ -607,6 +626,7 @@ function summaryHTML(s, base) {
   <h2>What to do</h2>
   <div class="list" style="gap:10px">${cards.join('')}</div>
   ${lr}
+  ${viewsOf(s).some((v) => s.videos[v].quality?.grade === 'fair') ? `<p class="hint" style="margin:12px 20px 0">Some recordings have caveats: see the quality card in each view's tab.</p>` : ''}
   ${missing.length ? `<p class="hint" style="margin:16px 20px 0">Not filmed in this session: ${missing.map((v) => VIEW_NAME[v].toLowerCase()).join(', ')}. ${missing.includes('front') ? 'A front video adds knee tracking and hip rocking.' : 'A video of the other side adds a left vs right comparison.'}</p>` : ''}
   ${base ? `<p class="hint" style="margin:12px 20px 0">Compared with “${esc(base.label)}”: open each view's tab to see the differences.</p>` : ''}
   <div class="stack">
@@ -649,8 +669,10 @@ function sideHTML(s, v, base) {
       ${[['kneeBottom', 'Knee, bottom'], ['kneeTop', 'Knee, top'], ['hipClosed', 'Hip, closed'], ['torso', 'Torso'], ['elbow', 'Elbow'], ['shoulder', 'Shoulder'], ['ankleBottom', 'Ankle, bottom']].map(([k, n]) => `<tr><td>${n}</td><td>${n1(b[k].mean)}°</td><td>${n1(r[k].mean)}°</td><td>${sgn(d(k))}°</td></tr>`).join('')}
       </tbody></table></div>`;
   }
-  const a = sideAdvice(r);
+  const a = sideAdvice(r), poor = isPoor(r);
+  if (cmp && (poor || isPoor(b))) cmp = cmp.replace('<div class="row-when">', '<p class="hint warn">One of these recordings is unreliable, so this comparison is too.</p><div class="row-when">');
   return `
+  ${qualityCard(r)}
   <p class="meta" style="margin:10px 20px 0">${r.strokes} strokes · ${Math.round(r.rpm)} rpm · ${Math.round(r.fps)} fps${r.fps < 50 ? ' <span class="warn">· record at 60 fps for better precision</span>' : ''}</p>
   <div class="card">
     <div class="seg"><button id="vb" aria-pressed="${poseView === 'bottom'}">Bottom of stroke</button><button id="vt" aria-pressed="${poseView === 'top'}">Top of stroke</button></div>
@@ -662,8 +684,9 @@ function sideHTML(s, v, base) {
   <p class="meta" style="margin:0 20px 10px;font-size:13px">Average of ${r.strokes} strokes. The shaded band is the reference range.</p>
   ${angleRows(r)}
   ${plotCard(['knee', 'ankle', 'toe', 'heel'], `Average path over ${r.strokes} strokes, in mm from the crank axle (0, 0). Dashed circle: crank length. The dot marks the bottom of the stroke.`)}
+  ${simCard(r)}
   <h2>What to do</h2>
-  <div class="list" style="gap:10px">${todo('Saddle height', a.saddle)}${todo('Reach to the bars', a.reach)}</div>
+  <div class="list" style="gap:10px">${poor ? todo('Film again', ['out', 'Unreliable', FILM_TIPS]) : todo('Saddle height', a.saddle) + todo('Reach to the bars', a.reach)}</div>
   <div class="card flat">${icon.shield}<p style="font-size:13px;line-height:1.4;color:var(--soft)">Knee at the bottom ±${n1(r.kneeBottom.ci)}° (95%) · ankle ±${n1(r.ankleBottom.ci)}° · thigh ${Math.round(r.thighMm)} mm, shin ${Math.round(r.shankMm)} mm (scaled by the ${s.crank} mm crank) · ${Math.min(100, Math.round(r.coverage * 100))}% of frames analysed.</p></div>`;
 }
 
@@ -673,6 +696,7 @@ function frontHTML(s, base) {
   const b = base?.videos?.front;
   const a = frontAdvice(f);
   return `
+  ${qualityCard(f)}
   <p class="meta" style="margin:10px 20px 0">${f.strokes} strokes · ${Math.round(f.rpm)} rpm · ${Math.round(f.fps)} fps${f.scaled ? '' : ' · <span class="warn">no side video: distances in % of hip width</span>'}</p>
   <div class="card">${frontSVG(f.pose)}<p class="hint" style="text-align:center">Middle of the recording. Dashed lines: hip to ankle. Positive values = knee towards the bike's centre line.</p></div>
   <h2>Knees</h2>
@@ -687,7 +711,98 @@ function frontHTML(s, base) {
   </tbody></table></div>
   ${plotCard(['knee', 'ankle', 'toe'], `Average path over ${f.strokes} strokes, in ${f.unit} from the body's centre line (x = 0) and the lowest ankle point (y = 0). Solid = left leg, dashed = right leg.`)}
   <h2>What to do</h2>
-  <div class="list" style="gap:10px">${todo('Knee tracking', a.knees)}${todo('Hips', a.hips)}</div>`;
+  <div class="list" style="gap:10px">${isPoor(f) ? todo('Film again', ['out', 'Unreliable', FILM_TIPS]) : todo('Knee tracking', a.knees) + todo('Hips', a.hips)}</div>`;
+}
+
+// ---------- simulation ----------
+const SIM_ROWS = [['kneeBottom', 'Knee, bottom'], ['kneeTop', 'Knee, top'], ['hipClosed', 'Hip, closed'], ['hipOpen', 'Hip, open'], ['elbow', 'Elbow'], ['shoulder', 'Shoulder'], ['ankleBottom', 'Ankle, bottom']];
+function simCard(r) {
+  if (!r.anim) return '<h2>Simulation</h2><p class="hint" style="margin:0 20px">Analyse this video again to see the simulation (this session was saved by an older version).</p>';
+  if (isPoor(r)) return '<h2>Simulation</h2><p class="hint" style="margin:0 20px">The simulation needs a good recording. Film again to use it.</p>';
+  return `<h2>Simulation</h2>
+  <div class="card" style="margin-top:0">
+    <div id="simSvg"></div>
+    <div class="sim-ctl"><button type="button" class="btn ghost" id="simPlay">Pause</button><button type="button" class="btn ghost" id="simReset">Reset</button></div>
+    <label class="slider"><span>Saddle height</span><b id="hVal">0 mm</b><input type="range" id="simH" min="-20" max="20" step="1" value="0"></label>
+    <label class="slider"><span>Saddle fore-aft</span><b id="sVal">0 mm</b><input type="range" id="simS" min="-20" max="20" step="1" value="0"></label>
+    <p class="hint warn" id="simWarn" hidden></p>
+    <table class="cmp" style="margin-top:8px"><thead><tr><th>Angle</th><th>Now</th><th>Simulated</th><th>Change</th></tr></thead><tbody id="simRows"></tbody></table>
+    <p class="hint">Your average pedal stroke, replayed at half speed. Grey: your position now. White: the simulated position.
+    Raising the saddle moves your hip and torso up and back along the seat tube (73°); fore-aft moves them horizontally.
+    Hands and feet stay where they are and your torso keeps its angle. The model assumes you keep your current ankle movement, so real changes at the knee are usually a little smaller.</p>
+  </div>`;
+}
+
+let simRaf = null;
+function setupSim(r, crank) {
+  if (simRaf) cancelAnimationFrame(simRaf);
+  simRaf = null;
+  const box = document.getElementById('simSvg');
+  if (!box || !r.anim) return;
+  const base = simulatePose(r.anim, 0, 0);
+  let cur = base, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches, phase = 0, last = performance.now();
+  const G = base.poses.length;
+  const pts = base.poses.flatMap((p) => Object.values(p)).concat([[-crank, -crank], [crank, crank]]);
+  const x0 = Math.min(...pts.map((p) => p[0])) - 45, x1 = Math.max(...pts.map((p) => p[0])) + 45;
+  const y0 = Math.min(...pts.map((p) => p[1])) - 30, y1 = Math.max(...pts.map((p) => p[1])) + 110;
+  const VW = 326, sc = VW / (x1 - x0), VH = (y1 - y0) * sc;
+  const T = (p) => [((p[0] - x0) * sc).toFixed(1), ((y1 - p[1]) * sc).toFixed(1)];
+  const BONES = [['ear', 'shoulder'], ['shoulder', 'elbow'], ['elbow', 'wrist'], ['shoulder', 'hip'], ['hip', 'knee'], ['knee', 'ankle'], ['ankle', 'heel'], ['heel', 'toe'], ['ankle', 'toe']];
+  const ankleRing = r.anim.ankle.map((p) => T(p).join(',')).join(' ');
+  const [cx, cy] = T([0, 0]);
+  const body = (q, ghost) => BONES.map(([a, b]) => {
+    const A = T(q[a]), B = T(q[b]);
+    const leg = !ghost && (a === 'hip' || a === 'knee') && (b === 'knee' || b === 'ankle');
+    return `<line x1="${A[0]}" y1="${A[1]}" x2="${B[0]}" y2="${B[1]}" stroke="${ghost ? '#6B7585' : leg ? PT.knee : '#E8ECF2'}" stroke-width="${ghost ? 3 : 4}" stroke-linecap="round" ${ghost ? 'stroke-opacity="0.55"' : ''}/>`;
+  }).join('') + (() => { const e = T(q.ear); return `<circle cx="${e[0]}" cy="${e[1]}" r="${(70 * sc).toFixed(1)}" fill="none" stroke="${ghost ? '#6B7585' : '#E8ECF2'}" stroke-width="${ghost ? 2 : 3}" ${ghost ? 'stroke-opacity="0.55"' : ''}/>`; })();
+  const draw = () => {
+    const g = Math.floor(phase * G) % G;
+    const q = cur.poses[g], q0 = base.poses[g];
+    const kneeNow = q.knee, kAng = Math.round(angleOf(q.hip, q.knee, q.ankle));
+    const K = T(kneeNow);
+    const changed = cur !== base;
+    box.innerHTML = `<svg viewBox="0 0 ${VW} ${VH.toFixed(1)}" width="100%" style="max-width:${VW}px;display:block;margin:0 auto" role="img" aria-label="Animated stick figure of your average pedal stroke with the simulated saddle position">
+      <circle cx="${cx}" cy="${cy}" r="${(crank * sc).toFixed(1)}" fill="none" stroke="#323B4A" stroke-width="2" stroke-dasharray="4 6"/>
+      <polyline points="${ankleRing}" fill="none" stroke="${PT.ankle}" stroke-opacity="0.35" stroke-width="1.5"/>
+      ${changed ? body(q0, true) : ''}${body(q, false)}
+      <text x="${(+K[0] + 14).toFixed(1)}" y="${(+K[1] + 5).toFixed(1)}" font-size="14" font-weight="600" fill="${PT.knee}" stroke="#151A22" stroke-width="4" paint-order="stroke">${kAng}°</text>
+    </svg>`;
+  };
+  const angleOf = (a, b, c) => { const v1 = [a[0] - b[0], a[1] - b[1]], v2 = [c[0] - b[0], c[1] - b[1]]; return Math.acos(Math.max(-1, Math.min(1, (v1[0] * v2[0] + v1[1] * v2[1]) / (Math.hypot(...v1) * Math.hypot(...v2))))) * 180 / Math.PI; };
+  const hEl = document.getElementById('simH'), sEl = document.getElementById('simS');
+  const update = () => {
+    const dh = +hEl.value, ds = +sEl.value;
+    cur = dh || ds ? simulatePose(r.anim, dh, ds) : base;
+    document.getElementById('hVal').textContent = dh ? `${sgn(dh, 0)} mm (${dh > 0 ? 'up' : 'down'})` : '0 mm';
+    document.getElementById('sVal').textContent = ds ? `${Math.abs(ds)} mm ${ds > 0 ? 'forward' : 'back'}` : '0 mm';
+    document.getElementById('simRows').innerHTML = SIM_ROWS.map(([k, n]) => {
+      const now = r[k].mean, sim = Math.min(180, now + (cur.metrics[k] - base.metrics[k])), st = RANGES[k] ? status(k, sim) : null;
+      return `<tr><td>${n}</td><td>${n1(now)}°</td><td style="${st && st !== 'eval' ? `color:${C[st]}` : ''}">${n1(sim)}°</td><td>${sgn(sim - now)}°</td></tr>`;
+    }).join('');
+    const warn = document.getElementById('simWarn');
+    const msgs = [];
+    if (cur.overReach) msgs.push('Your leg would not reach the bottom of the stroke with your current ankle movement: you would have to point your toes more or rock your hips. The saddle would be too high.');
+    if (cur.armReach) msgs.push('Your arms would be fully straight and still not reach the bars: in reality you would lean further forward. The reach would be too long.');
+    warn.hidden = !msgs.length;
+    warn.textContent = msgs.join(' ');
+    if (!playing) draw();
+  };
+  hEl.addEventListener('input', update); sEl.addEventListener('input', update);
+  const playBtn = document.getElementById('simPlay');
+  playBtn.textContent = playing ? 'Pause' : 'Play';
+  playBtn.addEventListener('click', () => { playing = !playing; playBtn.textContent = playing ? 'Pause' : 'Play'; last = performance.now(); if (playing) loop(); });
+  document.getElementById('simReset').addEventListener('click', () => { hEl.value = 0; sEl.value = 0; update(); });
+  const cps = Math.max(0.4, (r.rpm || 80) / 60 / 2);
+  const loop = () => {
+    if (!document.body.contains(box)) { simRaf = null; return; }
+    const now = performance.now();
+    phase = (phase + ((now - last) / 1000) * cps) % 1;
+    last = now;
+    draw();
+    if (playing) simRaf = requestAnimationFrame(loop);
+  };
+  update(); draw();
+  if (playing) simRaf = requestAnimationFrame(loop);
 }
 
 // ---------- router ----------

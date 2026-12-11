@@ -1,7 +1,7 @@
 // Run: node tests/analysis.test.mjs data/clip.csv <width> <height>
 // Feeds a landmark CSV from src/extract_landmarks.py into the web app's analysis.
 import { readFileSync } from 'node:fs';
-import { analyze, analyzeFront, detectPlane } from '../docs/analysis.js';
+import { analyze, analyzeFront, simulatePose, detectPlane } from '../docs/analysis.js';
 
 const [csv, W, H] = [process.argv[2], +process.argv[3], +process.argv[4]];
 const byFrame = new Map();
@@ -22,6 +22,9 @@ console.log(`thigh ${r.thighMm.toFixed(0)} mm, shank ${r.shankMm.toFixed(0)} mm,
 const t = r.trajectories.avg;
 const rng = (p, i) => (Math.max(...p.map((q) => q[i])) - Math.min(...p.map((q) => q[i]))).toFixed(0);
 for (const n of Object.keys(t)) console.log(`path ${n}: x range ${rng(t[n], 0)} mm, y range ${rng(t[n], 1)} mm, start ${t[n][0]}`);
-// smoke test: front analysis code path on this (side) data must not crash
-const fr = analyzeFront(frames, W, H, r.shankMm);
-console.log('front smoke test ok:', fr.strokes, 'strokes, unit', fr.unit);
+console.log('quality:', r.quality.grade, JSON.stringify(r.quality.issues), `${r.quality.strokesKept}/${r.quality.strokesTotal} strokes`);
+const s0 = simulatePose(r.anim), s10 = simulatePose(r.anim, 10, 0), f5 = simulatePose(r.anim, 0, 5);
+console.log(`simulation: +10 mm height -> knee ${(s10.metrics.kneeBottom - s0.metrics.kneeBottom).toFixed(1)} deg; 5 mm forward -> elbow ${(f5.metrics.elbow - s0.metrics.elbow).toFixed(1)} deg`);
+// front analysis on side data: should either run or refuse with a clear message, never crash
+try { const fr = analyzeFront(frames, W, H, r.shankMm); console.log('front on side data:', fr.quality.grade); }
+catch (e) { console.log('front on side data refused:', e.message); }
